@@ -1,0 +1,10 @@
+{
+    "WhitelistedUsers": [],
+    "BlacklistedUsers": {},
+    "Announcement": {
+        "expiretime": 0,
+        "targets": "",
+        "text": ""
+    },
+    "KillVape": false
+}

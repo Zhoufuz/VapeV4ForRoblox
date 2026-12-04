@@ -10,11 +10,12 @@ end
 
 local function downloadFile(path, func)
 	if not isfile(path) then
+		local url = 'https://raw.githubusercontent.com/Zhoufuz/VapeV4ForRoblox/'..readfile('newvape/profiles/commit.txt')..'/dist/'..select(1, path:gsub('newvape/', ''))
 		local suc, res = pcall(function()
-			return game:HttpGet('https://raw.githubusercontent.com/Zhoufuz/VapeCompiled/'..readfile('newvape/profiles/commit.txt')..'/'..select(1, path:gsub('newvape/', '')), true)
+			return game:HttpGet(url, true)
 		end)
 		if not suc or res == '404: Not Found' then
-			error(res)
+			error('Failed to download '..url..': '..tostring(res))
 		end
 		if path:find('.lua') then
 			res = '--This watermark is used to delete the file if its cached, remove it to make the file persist after vape updates.\n'..res
@@ -41,11 +42,10 @@ for _, folder in {'newvape', 'newvape/games', 'newvape/profiles', 'newvape/asset
 end
 
 if not shared.VapeDeveloper then
-	local _, subbed = pcall(function()
-		return game:HttpGet('https://github.com/Zhoufuz/VapeCompiled')
+	local suc, subbed = pcall(function()
+		return game:HttpGet('https://github.com/Zhoufuz/VapeV4ForRoblox')
 	end)
-	local commit = subbed:find('currentOid')
-	commit = commit and subbed:sub(commit + 13, commit + 52) or nil
+	local commit = suc and type(subbed) == 'string' and subbed:match('"currentOid"%s*:%s*"([%da-f]+)"') or nil
 	commit = commit and #commit == 40 and commit or 'main'
 	if commit == 'main' or (isfile('newvape/profiles/commit.txt') and readfile('newvape/profiles/commit.txt') or '') ~= commit then
 		wipeFolder('newvape')

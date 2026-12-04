@@ -34,6 +34,10 @@ If its not the supposed utility at fault, please try some troubleshooting steps.
 2. Making sure you have connection to [the main loadstring.](https://raw.githubusercontent.com/Zhoufuz/VapeV4ForRoblox/refs/heads/main/NewMainScript.lua)
 3. Ensuring no external script is conflicting with vape.
 
+## Building
+
+Runtime files are published in this repository's `dist/` directory. Build them locally with `node scripts/build.mjs`; GitHub Actions also rebuilds them after source changes on `main`. No separate build repository or personal access token is required. The fork's whitelist and announcements are configured in `PlayerWhitelist.json`, which starts with no entries or active announcements.
+
 ## Developers & Credits
 [7GrandDad](https://github.com/7GrandDadPGN) - Lead maintainer of the project - vaperoblox on Discord
 <br/>
