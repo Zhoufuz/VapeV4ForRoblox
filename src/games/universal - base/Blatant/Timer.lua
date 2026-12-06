@@ -1,6 +1,6 @@
 local Timer
 local Value
-local snapshot
+local slowed
 local flagsSet = false
 
 local function getRoot()
@@ -8,8 +8,76 @@ local function getRoot()
 	return root and root.Parent and not root.Anchored and root or nil
 end
 
-local function clearSnapshot()
-	snapshot = nil
+local function restoreCharacter()
+	local state = slowed
+	slowed = nil
+	if not state then return end
+	state.Force:Destroy()
+	state.Attachment:Destroy()
+	local root, hum = state.RootPart, state.Humanoid
+	if hum.Parent then
+		for property, saved in state.Properties do
+			-- Keep changes made by the game or another module.
+			if hum[property] == saved.Applied then hum[property] = saved.Original end
+		end
+	end
+	if root.Parent and not root.Anchored and hum.Parent and hum.Health > 0 and hum.EvaluateStateMachine and not hum.SeatPart then
+		root.AssemblyLinearVelocity /= state.Rate
+	end
+end
+
+local function scaleProperty(state, property, multiplier)
+	local hum = state.Humanoid
+	local current = hum[property]
+	local saved = state.Properties[property]
+	if not saved then
+		saved = {Original = current}
+		state.Properties[property] = saved
+	elseif current ~= saved.Applied then
+		saved.Original = current
+	end
+	hum[property] = saved.Original * multiplier
+	-- Roblox stores these properties as floats; compare against its rounded value.
+	saved.Applied = hum[property]
+end
+
+local function slowCharacter()
+	local root = getRoot()
+	local hum = root and entitylib.character.Humanoid
+	local rate = Value.Value
+	if not Timer.Enabled or rate >= 1 or not hum or not hum.Parent or hum.Health <= 0
+		or not hum.EvaluateStateMachine or hum.SeatPart or root.AssemblyMass == math.huge then
+		restoreCharacter()
+		return
+	end
+	if slowed and (slowed.RootPart ~= root or slowed.Humanoid ~= hum) then restoreCharacter() end
+	if not slowed then
+		local attachment = Instance.new('Attachment')
+		attachment.Name = 'VapeTimerAttachment'
+		attachment.Parent = root
+		local force = Instance.new('VectorForce')
+		force.Name = 'VapeTimerGravity'
+		force.Attachment0 = attachment
+		force.RelativeTo = Enum.ActuatorRelativeTo.World
+		force.ApplyAtCenterOfMass = true
+		force.Parent = root
+		slowed = {RootPart = root, Humanoid = hum, Attachment = attachment, Force = force, Rate = 1, Properties = {}}
+	end
+	local state = slowed
+	-- Change the time scale once, never damp the jump impulse every frame.
+	if rate ~= state.Rate then
+		root.AssemblyLinearVelocity *= rate / state.Rate
+		state.Rate = rate
+	end
+	scaleProperty(state, 'WalkSpeed', rate)
+	scaleProperty(state, 'JumpPower', rate)
+	scaleProperty(state, 'JumpHeight', rate * rate)
+	-- v' = r*v and g' = r^2*g keep the ballistic height while stretching time.
+	-- Apply only to the character; workspace.Gravity and other assemblies stay intact.
+	state.Force.Force = Vector3.new(0, root.AssemblyMass * workspace.Gravity * (1 - rate * rate), 0)
+	local movement = hum:GetState()
+	state.Force.Enabled = hum.FloorMaterial == Enum.Material.Air or hum.Jump
+		or movement == Enum.HumanoidStateType.Jumping or movement == Enum.HumanoidStateType.Freefall
 end
 
 Timer = vape.Categories.Blatant:CreateModule({
@@ -17,39 +85,24 @@ Timer = vape.Categories.Blatant:CreateModule({
 	Function = function(callback)
 		if callback ~= Timer.Enabled then return end
 		if callback then
-			Timer:Clean(clearSnapshot)
-			Timer:Clean(entitylib.Events.LocalAdded:Connect(clearSnapshot))
-			Timer:Clean(entitylib.Events.LocalRemoved:Connect(clearSnapshot))
-			Timer:Clean(runService.PreSimulation:Connect(function(dt)
-				clearSnapshot()
-				if not Timer.Enabled or Value.Value >= 1 or dt <= 0 or dt ~= dt or dt == math.huge then return end
-				local root = getRoot()
-				if not root then return end
-				snapshot = {
-					RootPart = root,
-					CFrame = root.CFrame,
-					LinearVelocity = root.AssemblyLinearVelocity,
-					AngularVelocity = root.AssemblyAngularVelocity,
-					DeltaTime = dt,
-					Rate = Value.Value
-				}
-			end))
-
+			Timer:Clean(restoreCharacter)
+			Timer:Clean(entitylib.Events.LocalAdded:Connect(restoreCharacter))
+			Timer:Clean(entitylib.Events.LocalRemoved:Connect(restoreCharacter))
+			Timer:Clean(runService.PreSimulation:Connect(slowCharacter))
 			Timer:Clean(runService.PostSimulation:Connect(function()
-				local state = snapshot
-				clearSnapshot()
-				if not state or not Timer.Enabled or Value.Value ~= state.Rate then return end
-				local root = getRoot()
-				if root ~= state.RootPart then return end
+				local state = slowed
+				if not state or not Timer.Enabled or getRoot() ~= state.RootPart then return end
+				local hum, root = state.Humanoid, state.RootPart
+				if hum:GetState() ~= Enum.HumanoidStateType.Jumping then return end
+				-- Ground support can add lift on takeoff when gravity is compensated.
+				-- Limit only that native takeoff phase, never blend away the jump impulse.
+				local speed = hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * workspace.Gravity * hum.JumpHeight)
 				local velocity = root.AssemblyLinearVelocity
-				local distance = (root.Position - state.CFrame.Position).Magnitude
-				local expected = (state.LinearVelocity.Magnitude + velocity.Magnitude) * state.DeltaTime
-				-- Leave teleports and large position corrections intact.
-				if distance > math.max(5, expected * 2) then return end
-				root.CFrame = state.CFrame:Lerp(root.CFrame, state.Rate)
-				root.AssemblyLinearVelocity = state.LinearVelocity:Lerp(velocity, state.Rate)
-				root.AssemblyAngularVelocity = state.AngularVelocity:Lerp(root.AssemblyAngularVelocity, state.Rate)
+				if velocity.Y > speed then
+					root.AssemblyLinearVelocity = Vector3.new(velocity.X, speed, velocity.Z)
+				end
 			end))
+			slowCharacter()
 
 			Timer:Clean(runService.RenderStepped:Connect(function(dt)
 				if not Timer.Enabled or Value.Value <= 1 or dt <= 0 or dt ~= dt or dt == math.huge then return end
@@ -78,10 +131,10 @@ Timer = vape.Categories.Blatant:CreateModule({
 				end
 			end))
 		else
-			clearSnapshot()
+			restoreCharacter()
 		end
 	end,
-	Tooltip = 'Scales local character movement. Below 1 slows movement, 1 is normal, and above 1 adds physics steps.'
+	Tooltip = 'Below 1 slows local walking, jumping and falling with character gravity compensation. 1 is normal; above 1 adds physics steps.'
 })
 Value = Timer:CreateSlider({
 	Name = 'Value',
@@ -91,10 +144,11 @@ Value = Timer:CreateSlider({
 	Decimal = 10,
 	Suffix = 'x',
 	Function = function(val)
-		clearSnapshot()
-		local clamped = math.clamp(val, 0.1, 3)
+		local clamped = val == val and math.clamp(val, 0.1, 3) or 1
 		if Value and val ~= clamped then
 			Value:SetValue(clamped)
+			return
 		end
+		if Value and Timer.Enabled then slowCharacter() end
 	end
 })
